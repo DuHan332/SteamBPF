@@ -9,6 +9,9 @@
 /packaging/native-tools/
 /native/bin/
 /native/vendor/minhook/.git/
+/upstream/*.bin
+/upstream/*.exe
+/payload/
 
 # Python bytecode and local environments.
 __pycache__/

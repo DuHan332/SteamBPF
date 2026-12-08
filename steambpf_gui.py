@@ -27,6 +27,15 @@ def create_window():
         for x,y,dx,dy in [(x1,y1,1,1),(x2,y1,-1,1),(x1,y2,1,-1),(x2,y2,-1,-1)]:
             line(x,y,x+dx*10,y,MUTED);line(x,y,x,y+dy*10,MUTED)
     text(28,30,'BPF',20,CYAN)
+    defaults=steambpf_module.original_settings()
+    protection_mode=tk.BooleanVar(value=defaults['protection'])
+    custom_name_mode=tk.BooleanVar(value=defaults['custom_name'])
+    options=tk.Menu(root,tearoff=False,bg=PANEL,fg=TEXT,activebackground=EDGE,activeforeground=CYAN)
+    c.create_rectangle(490,17,595,48,fill=PANEL,outline=EDGE,tags='options')
+    options_label=text(542,32,'选项',10,CYAN,anchor='center',tags='options')
+    def show_options(event):
+        if not running[0]:options.tk_popup(event.x_root,event.y_root)
+    c.tag_bind('options','<Button-1>',show_options)
     c.create_rectangle(612,17,732,48,fill=PANEL,outline=EDGE,tags='language')
     language_label=text(672,32,'中文  /  EN',10,CYAN,anchor='center',tags='language')
     line(28,67,732,67)
@@ -87,6 +96,7 @@ def create_window():
         'success': ('执行完成 · 功能已启用', 'Complete / Features enabled'),
         'missing': ('未找到 Steam · 请先启动 Steam 后重试', 'Steam not found / Start Steam and retry'),
         'mismatch': ('版本不匹配 · 功能未启用', 'Version mismatch / Features not enabled'),
+        'conflict': ('检测到其他修改 · 请关闭相关工具后重启 Steam', 'Other modification detected / Close other tools and restart Steam'),
         'connection': ('连接处理失败 · 请检查权限后重试', 'Connection step failed / Check permissions'),
         'error': ('执行失败 · 请确认 Steam 已启动并允许管理员权限', 'Failed / Start Steam and allow administrator access'),
         'closing': ('正在执行 · 请等待完成后关闭', 'In progress / Please wait before closing'),
@@ -113,6 +123,10 @@ def create_window():
         c.itemconfigure(launch_label,text=translations['busy' if running[0] else '执 行'][language[0]])
         c.itemconfigure(status,text=translations[state_key[0]][language[0]])
         c.itemconfigure(language_label,text='中文  /  EN' if language[0]==0 else 'EN  /  中文')
+        c.itemconfigure(options_label,text='选项' if language[0]==0 else 'OPTIONS')
+        options.delete(0,'end')
+        options.add_checkbutton(label='共享保护' if language[0]==0 else 'Sharing protection',variable=protection_mode)
+        options.add_checkbutton(label='自定义名称' if language[0]==0 else 'Custom name',variable=custom_name_mode)
         if cold_mode.get():c.itemconfigure(labels[0],text=translations['cold_first'][language[0]])
         silent_input.configure(text='全游戏静默' if language[0]==0 else 'Silent mode')
         cold_input.configure(text='冷启动（重启 Steam）' if language[0]==0 else 'Cold start (restart Steam)')
@@ -149,6 +163,8 @@ def create_window():
         if running[0]:return
         silent=silent_mode.get()
         restart=cold_mode.get()
+        protection=protection_mode.get()
+        custom_name=custom_name_mode.get()
         running[0]=True;set_progress(0)
         c.itemconfigure(disk,fill='#983c37',outline='#cd6856')
         state_key[0]='cold_running' if cold_mode.get() else 'running'
@@ -158,7 +174,7 @@ def create_window():
         def work():
             try:
                 with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
-                    steambpf_module.run(silent=silent,cold=restart,
+                    steambpf_module.run(silent=silent,cold=restart,protection=protection,custom_name=custom_name,
                                         progress=lambda v:events.put(('progress',v)))
                 events.put(('success','success'))
             except BaseException as error:
@@ -166,7 +182,8 @@ def create_window():
                 if 'Cold start' in detail:message='cold_failed'
                 elif 'Expected one Steam' in detail or 'not loaded' in detail:message='missing'
                 elif 'Unsupported silent' in detail:message='unsupported'
-                elif 'match' in detail:message='mismatch'
+                elif 'hook_conflict' in detail:message='conflict'
+                elif 'signature_mismatch' in detail:message='mismatch'
                 elif 'Module:' in detail:message='module_failed'
                 elif 'No TCP disconnect' in detail:message='connection'
                 else:message='error'

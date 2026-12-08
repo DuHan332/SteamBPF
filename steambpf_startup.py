@@ -3,7 +3,7 @@ import ctypes as C
 from ctypes import wintypes as W
 from pathlib import Path
 import time
-from steambpf_accounts import steam_directory
+from steambpf_win32 import steam_directory
 
 class STARTUPINFO(C.Structure):
     _fields_ = [('cb',W.DWORD),('lpReserved',W.LPWSTR),('lpDesktop',W.LPWSTR),('lpTitle',W.LPWSTR),
@@ -16,7 +16,7 @@ class PROCESSINFO(C.Structure):
     _fields_ = [('process',W.HANDLE),('thread',W.HANDLE),('pid',W.DWORD),('tid',W.DWORD)]
 
 def send_steam_uri(uri):
-    from steambpf import api
+    from steambpf_win32 import api
     shell = C.WinDLL('shell32',use_last_error=True)
     execute = api(shell,'ShellExecuteW',C.c_ssize_t,
                   [W.HWND,W.LPCWSTR,W.LPCWSTR,W.LPCWSTR,W.LPCWSTR,C.c_int])
@@ -24,7 +24,7 @@ def send_steam_uri(uri):
 
 def launch_on_desktop(executable,win):
     """Launch Steam as the shell user rather than inheriting this tool's elevation."""
-    from steambpf import api
+    from steambpf_win32 import api
     user = C.WinDLL('user32',use_last_error=True)
     adv = C.WinDLL('advapi32',use_last_error=True)
     get_shell = api(user,'GetShellWindow',W.HWND,[])

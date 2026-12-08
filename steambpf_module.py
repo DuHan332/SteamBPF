@@ -1,4 +1,4 @@
-"""Controller for the independently built SteamBPF native module. No HTTP client."""
+"""Local controller for the original SteamFamily DLL. No cloud client or custom hooks."""
 import ctypes as C
 from ctypes import wintypes as W
 import hashlib
@@ -6,58 +6,62 @@ import json
 import os
 from pathlib import Path
 import time
+import winreg
+import steambpf_win32 as win32
 
-import steambpf
+MODULE = 'SteamFamily.dll'
+DLL_SHA256 = '281ef24f919a27d01f5590aba79f04f8285891f29b01ccca613084b49a7db68f'
+SETTINGS = r'Software\SteamFamilyUnlocker\V2'
 
-PROTOCOL = '2'
-MODULE = 'SteamBPFHook.dll'
 
-
-def parse_status(response, pid):
-    """Require a versioned response from the intended controller endpoint."""
-    parts = response.strip().split()
-    if not parts or parts[0] != 'OK':
-        raise RuntimeError('Module: ' + response.strip())
-    result = {}
+def parse_status(response, pid=None):
+    parts=response.strip().split()
+    if not parts or parts[0]!='OK':raise RuntimeError('Module: '+response.strip())
+    result={}
     for part in parts[1:]:
-        key, separator, value = part.partition('=')
-        if not separator or key in result:
-            raise RuntimeError('Module: malformed status')
-        result[key] = value
-    if result.get('version') != PROTOCOL or result.get('pid') != str(pid):
-        raise RuntimeError('Module: incompatible control endpoint')
-    if result.get('ready') != '1':
-        raise RuntimeError('Module: ' + result.get('error', 'not_ready'))
+        key,sep,value=part.partition('=')
+        if not sep or key in result:raise RuntimeError('Module: malformed status')
+        result[key]=value
+    if any(result.get(key) not in ('0','1') for key in ('protection','silent','custom_name')):
+        raise RuntimeError('Module: incompatible original control endpoint')
     return result
 
 
-def configuration(silent=False):
-    return f'CONFIG protection=1 silent={int(silent)}'
+def original_settings():
+    result={'protection':True,'silent':False,'custom_name':True}
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,SETTINGS) as key:
+            for field,name in [('protection','ProtectionEnabled'),('silent','SilentMode'),('custom_name','CustomNameEnabled')]:
+                try:result[field]=bool(winreg.QueryValueEx(key,name)[0])
+                except FileNotFoundError:pass
+    except OSError:pass
+    return result
+
+
+def save_settings(protection,silent,custom_name):
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER,SETTINGS) as key:
+        for name,value in [('ProtectionEnabled',protection),('SilentMode',silent),('CustomNameEnabled',custom_name)]:
+            winreg.SetValueEx(key,name,0,winreg.REG_DWORD,int(value))
 
 
 def verified_payload(directory=None):
-    root = Path(directory) if directory else Path(__file__).resolve().parent / 'native' / 'bin'
-    payload = root / MODULE
-    manifest = json.loads((root / 'module.json').read_text(encoding='utf-8'))
-    data = payload.read_bytes()
-    digest = hashlib.sha256(data).hexdigest()
-    if manifest.get('sha256') != digest or manifest.get('protocol') != 2:
-        raise RuntimeError('Module: payload verification failed; rebuild the application')
-    # Keep the loaded DLL outside PyInstaller's temporary extraction directory.
-    cache = Path(os.environ['LOCALAPPDATA']) / 'SteamBPF' / 'modules' / digest
-    cache.mkdir(parents=True, exist_ok=True)
-    destination = cache / MODULE
+    root=Path(directory) if directory else Path(__file__).resolve().parent/'payload'
+    payload=root/MODULE
+    data=payload.read_bytes()
+    if hashlib.sha256(data).hexdigest()!=DLL_SHA256:
+        raise RuntimeError('Module: original payload verification failed')
+    cache=Path(os.environ['LOCALAPPDATA'])/'SteamBPF'/'original-modules'/DLL_SHA256
+    cache.mkdir(parents=True,exist_ok=True)
+    destination=cache/MODULE
     if destination.exists():
-        if hashlib.sha256(destination.read_bytes()).hexdigest() != digest:
-            raise RuntimeError('Module: cached payload verification failed')
+        if hashlib.sha256(destination.read_bytes()).hexdigest()!=DLL_SHA256:
+            raise RuntimeError('Module: cached original payload verification failed')
     else:
-        temporary = cache / f'{os.getpid()}.tmp'
+        temporary=cache/f'{os.getpid()}.tmp'
         try:
-            with temporary.open('xb') as stream:
-                stream.write(data)
-            os.replace(temporary, destination)
-        finally:
-            temporary.unlink(missing_ok=True)
+            with temporary.open('xb') as output:output.write(data)
+            os.replace(temporary,destination)
+        finally:temporary.unlink(missing_ok=True)
     return destination
 
 
@@ -66,14 +70,14 @@ class OVERLAPPED(C.Structure):
                 ('Offset', W.DWORD), ('OffsetHigh', W.DWORD), ('hEvent', W.HANDLE)]
 
 
-class NativeWindows(steambpf.Windows):
+class NativeWindows(win32.Windows):
     def modules(self, pid):
         snap = self.snapshot(0x18, pid)
         if snap == C.c_void_p(-1).value:
             raise C.WinError(C.get_last_error())
         result = []
         try:
-            row = steambpf.MODULEENTRY32W(); row.dwSize = C.sizeof(row)
+            row = win32.MODULEENTRY32W(); row.dwSize = C.sizeof(row)
             ok = self.mfirst(snap, C.byref(row))
             while ok:
                 result.append((row.szModule.lower(), row.modBaseAddr, row.modBaseSize, row.szExePath))
@@ -105,7 +109,7 @@ class NativeWindows(steambpf.Windows):
         return found[0]
 
     def exchange(self, pid, message, timeout=3000):
-        api = steambpf.api
+        api = win32.api
         create = api(self.k, 'CreateFileW', W.HANDLE,
                      [W.LPCWSTR, W.DWORD, W.DWORD, C.c_void_p, W.DWORD, W.DWORD, W.HANDLE])
         wait_pipe = api(self.k, 'WaitNamedPipeW', W.BOOL, [W.LPCWSTR, W.DWORD])
@@ -119,7 +123,7 @@ class NativeWindows(steambpf.Windows):
         complete = api(self.k, 'GetOverlappedResult', W.BOOL,
                        [W.HANDLE, C.POINTER(OVERLAPPED), C.POINTER(W.DWORD), W.BOOL])
         cancel = api(self.k, 'CancelIoEx', W.BOOL, [W.HANDLE, C.POINTER(OVERLAPPED)])
-        name = rf'\\.\pipe\SteamBPF.{pid}'
+        name = r'\\.\pipe\SteamFamilyUnlockerV2'
         deadline = time.monotonic() + timeout / 1000
         while True:
             if wait_pipe(name, max(1, int((deadline-time.monotonic())*1000))):
@@ -162,7 +166,7 @@ class NativeWindows(steambpf.Windows):
                 self.close(overlap.hEvent)
 
     def inject(self, pid, path):
-        api = steambpf.api
+        api = win32.api
         create_thread = api(self.k, 'CreateRemoteThread', W.HANDLE,
                             [W.HANDLE, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p, W.DWORD, C.c_void_p])
         get_module = api(self.k, 'GetModuleHandleW', W.HMODULE, [W.LPCWSTR])
@@ -185,11 +189,11 @@ class NativeWindows(steambpf.Windows):
                 raise RuntimeError('Module: requires an x64 Steam process')
             modules = self.modules(pid)
             for name, _, _, existing in modules:
-                if name == 'steamfamily.dll':
-                    raise RuntimeError('Module: another module is loaded; restart Steam first')
+                if name == 'steambpfhook.dll':
+                    raise RuntimeError('Module: previous independent module loaded; restart Steam first')
                 if name == MODULE.lower():
-                    if Path(existing) != path:
-                        raise RuntimeError('Module: older module loaded; restart Steam first')
+                    if hashlib.sha256(Path(existing).read_bytes()).hexdigest() != DLL_SHA256:
+                        raise RuntimeError('Module: different original module loaded; restart Steam first')
                     return
             loader = get_proc(get_module('kernel32.dll'), b'LoadLibraryW')
             owner = W.HMODULE()
@@ -227,33 +231,34 @@ class NativeWindows(steambpf.Windows):
             self.close(handle)
 
 
-def run(silent=False, cold=False, progress=None, win=None, payload=None):
-    """Inject, handshake, and apply one atomic configuration; never disconnect TCP."""
-    command = configuration(silent)
-    win = win or NativeWindows()
-    path = Path(payload) if payload is not None else verified_payload()
-    if progress: progress(5)
+
+def run(silent=False,cold=False,protection=True,custom_name=True,progress=None,win=None,payload=None,persist=True):
+    """Use the original DLL and original SET_* commands; never load a custom hook core."""
+    win=win or NativeWindows()
+    path=Path(payload) if payload is not None else verified_payload()
+    if progress:progress(5)
     if cold:
         from steambpf_startup import cold_start
-        pid, _, _ = cold_start(win, progress=progress)
-    else:
-        pid, _, _ = win.find()
-    if progress: progress(20)
-    win.inject(pid, path)
-    if progress: progress(55)
-    deadline = time.monotonic() + 15
-    while True:
-        try:
-            parse_status(win.exchange(pid, 'PING', timeout=500), pid)
-            break
-        except OSError as error:
-            if getattr(error, 'winerror', None) not in (2, 231, 121) or time.monotonic() >= deadline:
-                raise
-            time.sleep(.1)
-    if progress: progress(80)
-    state = parse_status(win.exchange(pid, command), pid)
-    expected = {'protection': '1', 'silent': str(int(silent))}
-    if any(state.get(key) != value for key, value in expected.items()):
-        raise RuntimeError('Module: configuration was not acknowledged')
-    if progress: progress(100)
+        pid,_,_=cold_start(win,progress=progress)
+    else:pid,_,_=win.find()
+    if progress:progress(20)
+    try:
+        state=parse_status(win.exchange(pid,'PING 0',timeout=500))
+    except OSError as error:
+        if getattr(error,'winerror',None) not in (2,121,231):raise
+        win.inject(pid,path)
+        if progress:progress(55)
+        deadline=time.monotonic()+15
+        while True:
+            try:
+                state=parse_status(win.exchange(pid,'PING 0',timeout=500));break
+            except OSError as error:
+                if getattr(error,'winerror',None) not in (2,121,231) or time.monotonic()>=deadline:raise
+                time.sleep(.1)
+    if progress:progress(80)
+    for name,value,key in [('SET_PROTECTION',protection,'protection'),('SET_SILENT',silent,'silent'),('SET_CUSTOM_NAME',custom_name,'custom_name')]:
+        state=parse_status(win.exchange(pid,f'{name} {int(value)}'))
+        if state[key]!=str(int(value)):raise RuntimeError('Module: configuration was not acknowledged')
+    if persist:save_settings(protection,silent,custom_name)
+    if progress:progress(100)
     return state

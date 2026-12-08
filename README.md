@@ -2,12 +2,10 @@
 
 **SteamBPF** stands for **SteamBypassFamilySharing**.
 
-A Windows tool that loads an independently built module into Steam to adjust family-sharing checks and filter selected game-status messages. Changes last until Steam exits; compatibility depends on the Steam version.
+The original SteamBPF console interface controls the unchanged `SteamFamily.dll` from the supplied Super Family Sharing 2.0.1.0 executable. The previous independent sharing patches are not used. The original EXE and its key/token extraction, cloud comparison, download, and upload code are not included in the runnable package.
 
-Click **RUN** to enable sharing protection. Check **Silent mode** to additionally filter game-status messages. **Cold start** gracefully restarts Steam before loading the module. The interface supports Chinese and English. No key/token extraction, cloud synchronization, or uploads are included. See [the native module notes](docs/native-module.md) for scope and limitations.
+Click **RUN** to apply the selected settings. **Silent mode** and **Cold start** are checkboxes; **OPTIONS** provides the original sharing-protection and custom-name switches. The interface supports Chinese and English. Repeated execution reuses a compatible original control endpoint instead of reinstalling hooks. Original module status acknowledges settings, not successful game compatibility.
 
-In theory, it may bypass the restriction that only one family member can play a game when the family owns a single copy. This behavior is not guaranteed. The second and any subsequent players should open `SteamBPF.exe` as administrator and click **RUN** before launching the game. Live Steam compatibility has not been verified.
+In theory, this may bypass the one-copy concurrent-play restriction. Second and subsequent players should run the tool before launching the game. Close the unmodified original program before use. Steam's own networking continues normally.
 
-**Use at your own risk.** Although the changes are limited to Steam's process memory, this does not guarantee safety or freedom from account restrictions or other consequences. The author accepts no responsibility for any resulting issues, losses, or account penalties.
-
-For build instructions, see [BUILD.md](BUILD.md).
+Use at your own risk. Memory modification does not guarantee account safety, and the author accepts no responsibility for losses or account restrictions. See [BUILD.md](BUILD.md) for packaging and validation details.
